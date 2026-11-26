@@ -1,0 +1,88 @@
+
+      主机stm32c011发一个字节0x55， 给从机 MSPM0G3507，
+      G3507接收后判断是0x55后，返回一个0xD5给主机C011
+
+
+      下面逻辑是对的
+      第一段 8 个时钟：送出预填的旧 dummy (0xFF)；同时从机在 RX 中断收到 0x55，把 0xD5 写入 TXFIFO
+      第二段 8 个时钟：流水线连续，TXFIFO 的 0xD5 灌入移位寄存器，MISO 输出 0xD5 ，
+                                主机ivalue = SPI_transfer(0xFF)拿到的就是 0xD5，正是你想要的应答
+
+
+         ------------------------- 主机程序 -----------------------------
+
+         while (1) 
+         {
+
+            LL_mDelay(0);  //1ms
+
+
+            MCP3561_CS_LOW(); 
+            SPI_transfer(0x55); 
+            
+            __NOP();__NOP();__NOP();
+            
+            ivalue = SPI_transfer(0xFF);
+            MCP3561_CS_HIGH();       
+         
+         }  
+
+
+         ------------------------- 从机程序 -----------------------------
+
+         void SPI_0_INST_IRQHandler(void)
+         {
+            switch (DL_SPI_getPendingInterrupt(SPI_0_INST)) 
+            {
+               case DL_SPI_IIDX_RX:
+
+                  ihostdata = DL_SPI_receiveData8(SPI_0_INST);           
+                  
+                  if( (flg_capture_synch == 0)   )   //0x55
+                  {         
+                     if(ihostdata==CMD_SYNCH)
+                     {
+                        while (DL_SPI_isTXFIFOFull(SPI_0_INST)) { };
+                        DL_SPI_transmitData8(SPI_0_INST, CMD_SYNCH_RESPONSE);   //0xD5
+                        
+                        flg_capture_synch=1;
+                        
+                        flg_readdata = 0;
+                        iackdatanum=0;
+                        
+                        icaptureval = CAPTURE_0_INST->COUNTERREGS.CC_01[0];               
+                        
+                        START_TIMER_CYCLE();   //start tima0
+                     }
+                     else
+                     {
+                        while (DL_SPI_isTXFIFOFull(SPI_0_INST)) { };
+                        DL_SPI_transmitData8(SPI_0_INST, CMD_DUMMY);         //0xFF
+                     }
+                  }
+                                      
+                  else
+                  {
+                     while (DL_SPI_isTXFIFOFull(SPI_0_INST)) { };
+                     DL_SPI_transmitData8(SPI_0_INST, CMD_DUMMY);         //0xFF
+                  }
+                     
+                     
+                  flg_spi=1;  
+                  ispiresetcount=0;         
+
+                  break;
+                  
+               default:
+                  break;
+            }
+         }
+
+
+
+
+
+
+
+
+
